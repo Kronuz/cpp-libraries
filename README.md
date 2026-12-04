@@ -1,6 +1,6 @@
 # Kronuz C++ Libraries
 
-**[Meet the Familiars](https://kronuz.github.io/cpp-libraries/)**: a short guide to finding
+**[Meet the Familiars](https://kronuz.com/cpp-libraries/)**: a short guide to finding
 the library you need.
 
 About ninety small, standalone C++ building blocks, each in its own repository under
@@ -269,7 +269,7 @@ the dated surveys and audits, each with the status of its findings, are in
 ## Background
 
 The stories behind the libraries are the *Familiars* series on
-[kronuz.github.io](https://kronuz.github.io/blog/session-zero/), alongside the story of the
+[kronuz.com](https://kronuz.com/blog/session-zero/), alongside the story of the
 search engine they came out of; each library with a post links it from its README.
 
 `flat-map` provides `kronuz::flat_map`, a C++20 sorted-vector map, plus a bulk builder and linear merge traversal. Include `flat_map.hh` and link `flat_map::flat_map`; it has no external dependencies. Value moves must not throw, keys remain mutable, and mutation invalidates borrowed entries. Use bulk construction and `erase_if` to avoid repeated shifts. Integer keys under the default ordering search with a branchless lower bound, and trivially copyable entries shift with one `memmove` (`bench/bench.cc`).

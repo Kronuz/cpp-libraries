@@ -19,7 +19,7 @@ They are not a framework. There is no umbrella header, no common runtime, and no
 registration step. Each library is one idea with a narrow surface, and most are
 header-only. You take the two you need and ignore the rest.
 
-The [Familiars site](https://kronuz.github.io/cpp-libraries/) is the short human
+The [Familiars site](https://kronuz.com/cpp-libraries/) is the short human
 entrance to the collection. `site/index.html` contains one curated page. The colors in
 `site/styles.css` follow the neutral surfaces and green accents of Detent, Xapiand, and
 the blog; `site/favicon.svg` is the blog's brand mark. The page links to this file for
@@ -2906,7 +2906,7 @@ type annotations. The shell scripts pass `shellcheck`.
 The collection began with libraries extracted from
 [Xapiand](https://github.com/Kronuz/Xapiand), a distributed search engine built on
 Xapian. Newer libraries also start in other systems or as independent work. The
-*Familiars* series on [kronuz.github.io](https://kronuz.github.io/blog/session-zero/)
+*Familiars* series on [kronuz.com](https://kronuz.com/blog/session-zero/)
 opens the libraries one by one; each library with a post links it from its README's
 Documentation section. This file stays the current reference.
 
