@@ -10,7 +10,7 @@ by task" before you write anything.
 
 ## What this is
 
-About eighty small, standalone C++ building blocks, each in its own public repository
+A growing set of small, standalone C++ building blocks, each in its own public repository
 under [github.com/Kronuz](https://github.com/Kronuz). The collection began with pieces
 extracted from larger systems and now includes libraries written independently. Each
 one has a narrow job, a README and tests.
@@ -141,6 +141,7 @@ Facts worth knowing before you wire anything up:
 | C++20 sorted-vector map with bulk build and linear merge | `flat-map` (`flat_map.hh`, `flat_map::flat_map`), no dependencies |
 | Immutable ordered versions with owner-driven node collection | `persistent-map` (`persistent_map.h`, `persistent_map::PersistentMap`; target `persistent_map::persistent_map`), no dependencies; single-executor ownership, potentially synchronous final release |
 | Term dictionary: sorted keys to value bytes in prefix-compressed blocks | `termdict` |
+| Fuzzy (Levenshtein), prefix and wildcard matching over a sorted term dictionary | `automata` |
 | Enum to string and back, generated | `enum-reflection` |
 | Integers wider than 64 bits | `uinteger_t` |
 | Base58/62/64/32 encoding, checksums | `base-x` |
@@ -152,6 +153,8 @@ Facts worth knowing before you wire anything up:
 | Bounded cache with LRU and TTL | `lru-cache` |
 | Cache invalidated wholesale on a write/version change, not per-entry | `generation-cache` |
 | Ordered map/set with better locality than `std::map` | `btree` |
+| Map built in bulk and mostly read: sorted vector, linear merges | `flat-map` |
+| Ordered map with cheap immutable snapshots (versions share structure) | `persistent-map` |
 | Coroutine tasks on a host event loop: time slices, cancellation, when_all | `task` |
 | Make file ranges resident before an event loop reads them | `residency` |
 | Fixed-size worker pool | `workpool` |
@@ -182,6 +185,7 @@ Facts worth knowing before you wire anything up:
 | Sets of doc ids: bitset, sorted array, Roaring-style chunks; AND/OR/ANDNOT | `docset` |
 | Compact self-terminating length/integer wire encoding, exception-free decode | `varint` |
 | `int64`, `uint64` and `double` as bytes that `memcmp` orders numerically: sort keys, range scans | `sortable` |
+| Range, interval and box queries over 1 to 8 dimensional points | `bkd` |
 | Send a file over a byte channel, framed and checked | `flume` |
 | Append-only compressed blob store | `storage` |
 | Embedded LSM-style segment store: immutable segments, background merges, crash-safe commits, checkpoints | `strata` (`strata::core`) |
@@ -202,6 +206,7 @@ Facts worth knowing before you wire anything up:
 | Stem words in 38 languages (Snowball) | `snowball` |
 | Text to index terms, Xapian TermGenerator rules | `analysis` |
 | Parse a boolean query expression | `boolean-parser` |
+| Parse search-box queries with Xapian's syntax into a tree | `queryparser` |
 | Deferred, lock-free logging | `logger` |
 | Saturating counters, latency histograms | `metrics` |
 | ANSI color with graceful downgrade | `term-color` |
@@ -219,7 +224,7 @@ nothing first-party at all.
 leaves        char-classify  static-string  split  strict-stox  stringified  endian
               constexpr-phf  ctrie  uinteger_t  utype  math  io  stash  workpool
               queue  reactor  radix-router  compressors  cartesian  lru-cache
-              generation-cache  varint  ...
+              generation-cache  varint  flat-map  persistent-map  bkd  ...
 
 utilities     repr -> char-classify          escape -> char-classify
               strings -> char-classify, repr, split, static-string, term-color
@@ -236,6 +241,7 @@ storage       consensus -> journal -> completion -> metrics
 
 engine        strata -> termdict, fusefilter, completion, task, workpool, compressors, ...
               prospect -> strata, docset, bitpack, fst, analysis
+              queryparser -> analysis        automata -> unicode
 
 stack         http     -> compressors, http-parser, radix-router, reactor
               http-log -> http, logger, repr, strings
@@ -745,6 +751,28 @@ reach for it. The "do not use it when" bullets are the load-bearing ones; read t
   - Immutable: build once from sorted keys.
   - Values are opaque bytes; for small integer values alone, a plain `fst` is smaller.
 
+### automata
+[github.com/Kronuz/automata](https://github.com/Kronuz/automata) &middot; depends on: `unicode`
+- **What it is:** Term-matching automata (prefix, glob and Levenshtein) that walk a sorted term dictionary by seeking.
+- **Header / target:** `#include "automata.hh"`; target `automata::automata`; header-only; C++20.
+- **How it works:** Each matcher drives any cursor with `seek`, `next` and `key` (a `termdict::reader::cursor`, for example), jumping over runs of terms that cannot match instead of testing every term, so fuzzy and wildcard queries visit a small fraction of the dictionary. Levenshtein matching counts transpositions. Tests compare every automaton with brute force, and a libFuzzer target replays its corpus in every build. Design notes in its `docs/design.md`.
+- **Key API:**
+  - `automata::levenshtein(term, max_edits)`, prefix and glob matchers
+  - `automata::walk(cursor, matcher, on_match)`
+- **Example:**
+  ```cpp
+  #include "automata.hh"
+
+  const automata::levenshtein fuzzy("obama", 2);   // within two edits
+  termdict::reader::cursor c(dictionary);
+  automata::walk(c, fuzzy, [](std::string_view term) { /* a match */ return true; });
+  ```
+- **Use it when:**
+  - Fuzzy, prefix or wildcard lookups over a large sorted vocabulary (`termdict`, `fst`).
+- **Do not use it when / gotchas:**
+  - It needs a sorted, seekable dictionary; for a handful of strings compare directly (`string-similarity`).
+  - `termdict` is a test-only dependency here: bring your own cursor.
+
 ### enum-reflection
 [github.com/Kronuz/enum-reflection](https://github.com/Kronuz/enum-reflection) &middot; depends on: `constexpr-phf`, `hashes`
 - **What it is:** Enum to string and string to enum conversion generated at compile time, via a perfect hash rather than a handwritten table.
@@ -1079,6 +1107,58 @@ reach for it. The "do not use it when" bullets are the load-bearing ones; read t
   - Maps require `std::pair<Key, T>` and `std::pair<const Key, T>` to have the same layout; a static assertion stops the build otherwise, with no fallback.
   - Moves of whole containers transfer the root: the source becomes empty and reusable, comparator/allocator state is copied before the transfer, and assignment keeps the library's source-allocator adoption. Rebuild every consumer against the same header revision.
   - Tests build only as the top-level CMake project. CI uses the shared matrix with layout and both-link-order mixed-mode fixtures; downstream publication and cost gates remain separate.
+
+### flat-map
+[github.com/Kronuz/flat-map](https://github.com/Kronuz/flat-map) &middot; depends on: none
+- **What it is:** A sorted-vector map: entries are `std::pair<Key, T>` in one sorted `std::vector`, built in bulk and read far more often than changed.
+- **Header / target:** `#include "flat_map.hh"`; target `flat_map::flat_map`; header-only; C++20.
+- **How it works:** A lookup is a binary search over contiguous memory and iteration is a linear scan. `flat_map_builder` appends in any order and sorts once in `finish()`, which reports the input index of the first repeated key. Integer keys under `std::less` search branchlessly (conditional moves; unrolled below 8192 entries, prefetching at 512 KiB and up). A middle insert of a trivially movable entry shifts the tail with one `memmove`. Copy assignment is strong. Extracted from Detent, where it holds the model's four tables.
+- **Key API:**
+  - `kronuz::flat_map<Key, T, Compare>`: `find`, `at`, `contains`, `count`, `lower_bound`, `try_emplace`, `erase`, `erase_if`; heterogeneous lookup with the default `std::less<>`
+  - `kronuz::flat_map_builder<Key, T>`: `push(key, value)`, `finish()`
+  - `flat_map_merge(a, b, a_only, b_only, both)`: one pass over two maps, one callback per key
+- **Example:**
+  ```cpp
+  #include "flat_map.hh"
+
+  kronuz::flat_map<std::string, int> ages;
+  kronuz::flat_map_builder<std::string, int> build(ages);
+  build.push("carol", 41);
+  build.push("alice", 33);
+  if (build.finish()) { /* a repeated key */ }
+  int a = ages.at("alice");
+  ```
+- **Use it when:**
+  - A table is built in bulk (or merged from two sorted sources) and then mostly read.
+- **Do not use it when / gotchas:**
+  - Frequent single inserts or erases into a large map: each one moves the tail; use `btree`.
+  - Inserts and erases invalidate iterators and references, as with any vector.
+
+### persistent-map
+[github.com/Kronuz/persistent-map](https://github.com/Kronuz/persistent-map) &middot; depends on: none
+- **What it is:** A persistent (immutable, versioned) ordered map: AVL versions share structure, and discarded nodes are reclaimed on a node budget.
+- **Header / target:** `#include "persistent_map.h"`; target `persistent_map::persistent_map`; header-only; C++20.
+- **How it works:** `set` and `erase` copy only the O(log n) path they change and return a new map, so every saved copy stays a readable snapshot; `erase_range` drops a key range with O(log n) new nodes. Retired nodes wait in a queue that `collect(n)` drains at most n at a time. Cursors walk in order on a fixed 128-entry stack without allocating. A throwing comparison, construction or allocation leaves every earlier version intact. Extracted from Detent's authority state.
+- **Key API:**
+  - `persistent_map::PersistentMap<Key, Value, Compare, Alloc>`
+  - `set`, `erase`, `erase_range`, `find` (a const pointer), `cursor`, `cursor_from`
+  - `retire_root()`, `collect(n)`, `reclamation_pending()`, `retained_nodes()`
+- **Example:**
+  ```cpp
+  #include "persistent_map.h"
+
+  using Map = persistent_map::PersistentMap<std::string, int>;
+  Map values;
+  values = values.set("rollout", 10);
+  auto saved = values;                 // a snapshot: shares the root
+  values = values.set("rollout", 25);  // copies one path
+  // *saved.find("rollout") == 10, *values.find("rollout") == 25
+  ```
+- **Use it when:**
+  - You need cheap historical versions (snapshots, readers on an old version) of an ordered map.
+- **Do not use it when / gotchas:**
+  - Every operation belongs to one executor; it is not a concurrent map (TSan is off in its CI for that reason).
+  - Reclamation is explicit: call `collect(n)` or retired nodes accumulate.
 
 ## Concurrency, time, and the operating system
 
@@ -2218,6 +2298,29 @@ reach for it. The "do not use it when" bullets are the load-bearing ones; read t
   - Inputs should be `Cartesian` directions; use `cartesian` first for latitude/longitude and datum conversion.
   - Set and range operations expect sorted trixel or range vectors.
 
+### bkd
+[github.com/Kronuz/bkd](https://github.com/Kronuz/bkd) &middot; depends on: none
+- **What it is:** A block KD tree: box queries over 1 to 8 dimensional `uint64_t` points, the points index under range filters.
+- **Header / target:** `#include "bkd.hh"`; target `bkd::bkd`; header-only; C++20.
+- **How it works:** `build` splits at the median of the widest dimension until a cell holds at most `leaf_size` points (512 by default). Every node keeps its cell's bounding box, so a query skips cells outside the box, reports cells inside it whole without reading their points, and compares points only in leaves that cross the box's edge. Build and query keep explicit stacks (no recursion). Checked against brute force in 1, 2, 3 and 8 dimensions and by a libFuzzer target.
+- **Key API:**
+  - `bkd::point<D>{coords, ordinal}`, `bkd::box<D>{lo, hi}` (inclusive)
+  - `bkd::tree<D>::build(points, leaf_size)`, `query(box, emit)`, `count(box)`
+- **Example:**
+  ```cpp
+  #include "bkd.hh"
+
+  // Intervals as 2-D points (start, end), each with a document ordinal.
+  std::vector<bkd::point<2>> points = {{{10, 20}, 0}, {{15, 25}, 1}, {{30, 40}, 2}};
+  auto tree = bkd::tree<2>::build(std::move(points));
+  bkd::box<2> meets{{0, 12}, {14, ~0ull}};   // intervals that meet [12, 14]
+  tree.query(meets, [](std::uint32_t ordinal) { /* doc 0 */ });
+  ```
+- **Use it when:**
+  - Numeric and date ranges (1-D), interval intersection (2-D: `[a, b]` meets `[c, d]` when `a <= d` and `b >= c`), or geo boxes over many documents.
+- **Do not use it when / gotchas:**
+  - Immutable: rebuild to add points. Coordinates are `uint64_t`; encode signed or floating values order-preservingly first (`sortable`).
+
 ### double-metaphone
 [github.com/Kronuz/double-metaphone](https://github.com/Kronuz/double-metaphone) &middot; depends on: none
 - **What it is:** Compiled C++20 implementation of Lawrence Philips' Double Metaphone phonetic encoder.
@@ -2405,6 +2508,31 @@ reach for it. The "do not use it when" bullets are the load-bearing ones; read t
   - Indexing text that must produce the same terms as Xapian (Xapiand compatibility).
 - **Do not use it when / gotchas:**
   - It reproduces Xapian's rules, quirks included (no terms at all for `stem_strategy::all` without a stemmer); it is not a UAX #29 tokenizer.
+
+### queryparser
+[github.com/Kronuz/queryparser](https://github.com/Kronuz/queryparser) &middot; depends on: `analysis`
+- **What it is:** A query-string parser for Xapian-compatible search syntax, producing a flat tree; iterative, and never throwing on input.
+- **Header / target:** `#include "queryparser.hh"`; target `queryparser::queryparser` (static library); C++20.
+- **How it works:** Text such as `+barack -"michelle obama" title:44th NEAR/3 president` becomes an arena of term and operator nodes. Words go through `analysis`'s word rule, stemmer and stop words, so a query term equals the term `analysis::term_generator` indexed. It matches Xapian 2.1's parser on 528 recorded oracle rows and 3,488 rows of Xapiand configurations, with every difference listed. Nesting depth is bounded by memory, not the call stack. Errors come back as a kind, a byte offset and a message; a failed allocation is `out_of_memory`. Fuzzed.
+- **Key API:**
+  - `queryparser::config` (flags such as `boolean | phrase | lovehate`, `stemmer`, stem strategy, prefixes)
+  - `queryparser::parse(text, config)`: a result with `tree` or `err` (`offset`, `message`)
+  - `tree.root()`, `at(id)`, `text(node)`, `describe()` (Xapian's `Query::get_description()` format)
+- **Example:**
+  ```cpp
+  #include "queryparser.hh"
+
+  snowball::stemmer english("english");
+  queryparser::config cfg;
+  cfg.stemmer = &english;
+  auto r = queryparser::parse("barack AND (michelle OR obama) -\"first lady\"", cfg);
+  if (r) std::puts(r.tree.describe().c_str());
+  ```
+- **Use it when:**
+  - Parsing what users type into a search box in front of a Xapian-style index (`prospect`).
+- **Do not use it when / gotchas:**
+  - Plain boolean expressions over your own identifiers: `boolean-parser` is smaller.
+  - Each syntax feature is behind a flag; the defaults are not the full syntax.
 
 ### prospect
 [github.com/Kronuz/prospect](https://github.com/Kronuz/prospect) &middot; depends on: `strata` (pinned by commit), `docset`, `bitpack`, `fst`, `analysis`
