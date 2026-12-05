@@ -302,6 +302,8 @@ jobs:
         with:
           release: "14.3"
           usesh: true
+          # No later step reads the VM's tree; its rsync back failed runs whose tests passed.
+          copyback: false
           prepare: pkg install -y cmake git ninja ${{ inputs.freebsd_packages }}
           run: |
             cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O2 -g" "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O2 -g" ${{ inputs.cmake_args }}
