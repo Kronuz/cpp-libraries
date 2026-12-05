@@ -2958,6 +2958,7 @@ The scripts in [tools/](tools/). Each prints its usage with `-h` (the shell scri
 | `tools/preflight.sh` | Builds and tests a working tree the way CI does, on this Mac and on the gate VMs. |
 | `tools/nightly_dispatch.py` | The central nightly: finds the repositories that call `cmake.yml@main`, picks those that changed since their last nightly, and dispatches their `ci.yml` with `nightly=true` a few at a time. Run by `.github/workflows/nightly.yml`. |
 | `tools/nightly_enroll.py` | Edits a repository's `ci.yml` for the central nightly: drops its `schedule:` block, adds the `nightly` input and passes it to `cmake.yml`. |
+| `tools/requeue_unacquired.py` | Reruns the failed jobs of recent `ci.yml` runs that failed only because GitHub never started a job ("not acquired by Runner", macOS arm64 most often), at most three attempts a run; any real failure is left alone. |
 
 **`ab_compare.py`** takes two binaries and runs them against each other:
 
@@ -3024,6 +3025,13 @@ stops at `--stop-after` minutes and the rest is reported. `nightly=true` makes `
 the macOS and FreeBSD jobs. A repository joins by running `tools/nightly_enroll.py` on its
 checkout and pushing the result; until then the dispatcher skips it. The run warns 30 days before the
 token expires and fails 7 days before; [docs/nightly-ci.md](docs/nightly-ci.md) has the runbook.
+
+**`requeue_unacquired.py`** clears runs that are red although nothing ran. When GitHub has no free
+hosted runner of a kind (macOS arm64, most often), it cancels the job with the annotation "The job
+was not acquired by Runner", and the run fails. `.github/workflows/requeue.yml` runs the sweeper
+every 30 minutes with the nightly's token: for the `ci.yml` runs that failed in the last 6 hours, it
+reruns the failed jobs when every job that did not pass was cancelled with that annotation, up to
+three attempts a run. A run with a failed test, a timeout or any other cancellation is left alone.
 
 The Python is stdlib only, formatted with `ruff format`, linted with `ruff check` and
 type-checked with `pyrefly check --config tools/pyrefly.toml` (strict preset); every function has

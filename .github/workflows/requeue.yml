@@ -1,0 +1,49 @@
+# Requeues CI jobs that GitHub never started: when no hosted runner of a kind is free (macOS arm64,
+# most often), GitHub cancels the job as "not acquired by Runner" and the run fails though nothing
+# ran. Every 30 minutes, tools/requeue_unacquired.py reruns the failed jobs of each recent ci.yml
+# run whose only unfinished jobs are such cancellations, up to three attempts a run; a run with any
+# real failure is left alone. It uses the nightly's token (Actions read/write on every repository).
+name: requeue
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Decide and print, rerun nothing
+        type: boolean
+        default: false
+      hours:
+        description: Look back this many hours
+        type: string
+        default: "6"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: requeue
+  cancel-in-progress: false
+
+jobs:
+  requeue:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Requeue
+        env:
+          GH_TOKEN: ${{ secrets.NIGHTLY_DISPATCH_TOKEN || github.token }}
+          HAVE_TOKEN: ${{ secrets.NIGHTLY_DISPATCH_TOKEN != '' }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          HOURS: ${{ inputs.hours || '6' }}
+        run: |
+          args=(--hours "$HOURS")
+          if [[ "$DRY_RUN" == true ]]; then
+            args+=(--dry-run)
+          elif [[ "$HAVE_TOKEN" != true ]]; then
+            echo "::error::The secret NIGHTLY_DISPATCH_TOKEN is not set; only a dry run can proceed."
+            exit 1
+          fi
+          python3 tools/requeue_unacquired.py "${args[@]}"
