@@ -70,7 +70,7 @@ on:
         type: string
         default: ""
       brew_packages:
-        description: Homebrew packages the build needs
+        description: Homebrew packages the build needs (on macOS x86_64 Homebrew builds them from source: keep them few, or none)
         type: string
         default: ""
       freebsd_packages:
@@ -138,22 +138,24 @@ jobs:
       - name: Packages (macOS)
         if: runner.os == 'macOS' && inputs.brew_packages != ''
         run: brew install ${{ inputs.brew_packages }}
-      - name: LLVM (macOS)
-        if: runner.os == 'macOS' && inputs.macos_llvm
-        # Homebrew ships no Intel bottles (llvm builds from source past the job limit): x86_64 takes conda-forge's prebuilt clang and libc++.
+      - name: Tools (macOS x86_64)
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        # Homebrew ships no Intel bottles (brew builds llvm, ccache and ninja from source past the job limit): x86_64 takes conda-forge's prebuilt ones.
         run: |
-          if [[ "$RUNNER_ARCH" == X64 ]]; then
-            curl -fsSL https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
-            "$RUNNER_TEMP/bin/micromamba" create -y -q -p "$RUNNER_TEMP/llvm" -c conda-forge --override-channels clang clangxx libcxx libcxx-devel lld
-            echo "LLVM_PREFIX=$RUNNER_TEMP/llvm" >> "$GITHUB_ENV"
-          else
-            brew install llvm
-            echo "LLVM_PREFIX=$(brew --prefix llvm)" >> "$GITHUB_ENV"
-          fi
+          pkgs=(ccache ninja)
+          if [[ "${{ inputs.macos_llvm }}" == true ]]; then pkgs+=(clang clangxx libcxx libcxx-devel lld); echo "LLVM_PREFIX=$RUNNER_TEMP/tools" >> "$GITHUB_ENV"; fi
+          curl -fsSL https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
+          "$RUNNER_TEMP/bin/micromamba" create -y -q -p "$RUNNER_TEMP/tools" -c conda-forge --override-channels "${pkgs[@]}"
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: LLVM (macOS arm64)
+        if: runner.os == 'macOS' && runner.arch == 'ARM64' && inputs.macos_llvm
+        run: |
+          brew install llvm
+          echo "LLVM_PREFIX=$(brew --prefix llvm)" >> "$GITHUB_ENV"
       - name: ccache
         run: |
           echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
-          if [[ "${{ runner.os }}" == macOS ]]; then brew install ccache ninja; else sudo apt-get update -q && sudo apt-get install -y -q ccache ninja-build; fi
+          if [[ "${{ runner.os }}" == Linux ]]; then sudo apt-get update -q && sudo apt-get install -y -q ccache ninja-build; elif [[ "$RUNNER_ARCH" != X64 ]]; then brew install ccache ninja; fi
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/ccache
