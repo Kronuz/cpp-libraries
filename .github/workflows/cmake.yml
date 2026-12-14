@@ -18,7 +18,7 @@ on:
         type: string
         default: ""
       macos_llvm:
-        description: Use Homebrew LLVM and libc++ on macOS instead of the runner's Apple toolchain
+        description: Use LLVM clang and libc++ (Homebrew, conda-forge on x86_64) on macOS instead of the runner's Apple toolchain
         type: boolean
         default: false
       freebsd:
@@ -140,7 +140,16 @@ jobs:
         run: brew install ${{ inputs.brew_packages }}
       - name: LLVM (macOS)
         if: runner.os == 'macOS' && inputs.macos_llvm
-        run: brew install llvm
+        # Homebrew ships no Intel bottles (llvm builds from source past the job limit): x86_64 takes conda-forge's prebuilt clang and libc++.
+        run: |
+          if [[ "$RUNNER_ARCH" == X64 ]]; then
+            curl -fsSL https://micro.mamba.pm/api/micromamba/osx-64/latest | tar -xj -C "$RUNNER_TEMP" bin/micromamba
+            "$RUNNER_TEMP/bin/micromamba" create -y -q -p "$RUNNER_TEMP/llvm" -c conda-forge --override-channels clang clangxx libcxx libcxx-devel lld
+            echo "LLVM_PREFIX=$RUNNER_TEMP/llvm" >> "$GITHUB_ENV"
+          else
+            brew install llvm
+            echo "LLVM_PREFIX=$(brew --prefix llvm)" >> "$GITHUB_ENV"
+          fi
       - name: ccache
         run: |
           echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
@@ -156,8 +165,7 @@ jobs:
         run: |
           platform_args=()
           if [[ "${{ runner.os }}" == macOS && "${{ inputs.macos_llvm }}" == true ]]; then
-            llvm_prefix=$(brew --prefix llvm)
-            export CC="$llvm_prefix/bin/clang" CXX="$llvm_prefix/bin/clang++"
+            export CC="$LLVM_PREFIX/bin/clang" CXX="$LLVM_PREFIX/bin/clang++"
             platform_args+=("-DCMAKE_OSX_SYSROOT=$(xcrun --sdk macosx --show-sdk-path)")
           fi
           cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O2 -g" "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O2 -g ${{ matrix.hardening }}" "${platform_args[@]}" ${{ inputs.cmake_args }}
