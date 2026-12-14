@@ -70,7 +70,7 @@ on:
         type: string
         default: ""
       brew_packages:
-        description: Homebrew packages the build needs (on macOS x86_64 Homebrew builds them from source: keep them few, or none)
+        description: "Homebrew packages the build needs (on macOS x86_64 Homebrew builds them from source, so keep them few or none)"
         type: string
         default: ""
       freebsd_packages:
