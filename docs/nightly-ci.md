@@ -51,6 +51,14 @@ table (repository, reason, run, result) ends the log and is the job summary on t
 with a link to each dispatched run. The job fails when a dispatched run did not succeed, a dispatch
 failed, or work was left over, and GitHub notifies the owner of a failed scheduled run.
 
+## Jobs GitHub never started
+
+A push run can also fail with nothing run: when no hosted macOS arm64 runner is free, GitHub
+cancels that job as "not acquired by Runner". `.github/workflows/requeue.yml` reruns such jobs
+every 30 minutes (`tools/requeue_unacquired.py`, up to three attempts a run, with the token below);
+a run with any real failure is left alone. Run it by hand with `dry_run` to see what it would
+rerun, and `hours` to look further back.
+
 ## The token
 
 The dispatcher needs the secret `NIGHTLY_DISPATCH_TOKEN` in this repository: `GITHUB_TOKEN` cannot
