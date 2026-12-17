@@ -53,6 +53,10 @@ on:
         description: Timeout in minutes for the ThreadSanitizer job
         type: number
         default: 60
+      tsan_shards:
+        description: JSON list of ThreadSanitizer shards, e.g. '[1, 2]'; shard i of N runs every Nth test from the ith (ctest -I i,,N)
+        type: string
+        default: '[1]'
       asan_cxx_flags:
         description: Extra compiler flags for the ASan and UBSan job (e.g. -O1; the build stays Debug, asserts on)
         type: string
@@ -248,8 +252,12 @@ jobs:
           if-no-files-found: ignore
 
   tsan:
-    name: linux-tsan
+    name: linux-tsan${{ strategy.job-total > 1 && format(' {0}/{1}', matrix.shard, strategy.job-total) || '' }}
     if: inputs.tsan
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.tsan_shards) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.tsan_timeout_minutes }}
     env:
@@ -271,7 +279,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-linux-tsan-${{ github.sha }}
+          key: ccache-linux-tsan-${{ github.sha }}-${{ matrix.shard }}
           restore-keys: ccache-linux-tsan-
       - name: Configure
         env: { CC: clang, CXX: clang++ }
@@ -288,12 +296,14 @@ jobs:
         run: ccache -s
       - name: Test
         env: { TSAN_OPTIONS: "halt_on_error=1 second_deadlock_stack=1" }
-        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel ${{ inputs.test_parallel }}
+        run: >-
+          ctest --test-dir build --output-on-failure --no-tests=error --parallel ${{ inputs.test_parallel }}
+          -I ${{ matrix.shard }},,${{ strategy.job-total }}
       - name: Upload failure artifacts
         if: failure() && inputs.failure_artifacts != ''
         uses: actions/upload-artifact@v4
         with:
-          name: failure-linux-tsan
+          name: failure-linux-tsan-${{ matrix.shard }}
           path: |
             ${{ inputs.failure_artifacts }}
             build/Testing/Temporary/LastTest.log
